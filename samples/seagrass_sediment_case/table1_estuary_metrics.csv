@@ -1,0 +1,4 @@
+metric,dense_canopy_n66,sparse_canopy_n66,effect_summary,ci_95,p_value,role
+organic_carbon_burial_g_C_m2_yr,142.8 ± 38.4,124.6 ± 35.1,+14.6% (+18.2 g C m-2 yr-1),[-3.4 to +39.8],0.098,primary_outcome
+benthic_shannon_H,2.41 ± 0.31,2.18 ± 0.29,+0.23 H' units,[+0.02 to +0.44],0.036,secondary_outcome
+quartz_grain_D50_um,182 ± 14,185 ± 16,-3 um,[-8.1 to +2.1],0.684,negative_control

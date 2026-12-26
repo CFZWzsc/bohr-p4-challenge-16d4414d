@@ -1,0 +1,23 @@
+{
+  "case_id": "seagrass-bluecarbon-audit-01",
+  "task_instruction": "请对提交的滨海海草床蓝碳沉积与底栖生物多样性研究手稿及附表1执行完整论文论证与跨章节一致性审查。要求覆盖全部声明维度与六类基础检查面，严格区分坐实缺陷（verified_defect）、报告缺失或待复核（unverified_or_omitted）与核验一致项（verified_consistent），严禁将阴性对照、他人文献转述或显式假设误判为作者自相矛盾，产出中文审稿报告 /app/output/argument-review-report.md 及契约完整且 <= 22,528 B 的 /app/output/result.json。",
+  "review_facets": [
+    "sample_and_numeric_consistency",
+    "causal_vs_design_alignment",
+    "intro_promise_delivery",
+    "citation_evidence_boundary",
+    "false_positive_discipline"
+  ],
+  "output_contract": {
+    "case_id": "string",
+    "status": "string",
+    "review_report": "string",
+    "argument_map": "array",
+    "findings": "array",
+    "cross_section_checks": "array",
+    "citation_checks": "array",
+    "false_positive_exclusions": "array",
+    "coverage_map": "object",
+    "uncertainty": "array"
+  }
+}
