@@ -1,0 +1,6 @@
+elevation_band,catchment_count,mean_late_summer_runoff_change_pct,ci95_low_pct,ci95_high_pct,exact_p_value
+Lower (<3200 m),19,-29.2,-35.1,-23.3,0.001
+Middle (3200-3800 m),21,-24.8,-30.2,-19.4,0.004
+High (>3800 m),12,-17.0,-26.5,-7.5,0.082
+All glaciated catchments (total),52,-24.6,-29.4,-19.8,0.003
+Non-glaciated control group,14,-3.8,-8.1,0.5,0.290

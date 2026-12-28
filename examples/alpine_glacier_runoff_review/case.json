@@ -1,0 +1,24 @@
+{
+  "case_id": "demo-alpine-glacier-runoff-01",
+  "title": "Demonstration Review: Alpine Glacier Late-Summer Runoff Manuscript",
+  "is_example_fixture": true,
+  "task_instruction": "Perform a source-bound argument and cross-section consistency audit on the supplied alpine glaciology manuscript and summary table. Ground every finding with verbatim quotes, pinpoint locators, typed categories, three-factor severity rationales, and sentence-level revisions without fabricating numbers. Distinguish author claims from controls, hypothetical scenarios, and cited literature.",
+  "review_facets": [
+    "abstract_results_table_alignment",
+    "introduction_promise_delivery",
+    "study_design_vs_causal_language",
+    "framing_disambiguation_anti_false_positive",
+    "statistical_reporting_hygiene"
+  ],
+  "output_contract": {
+    "case_id": "Matching case identifier string",
+    "status": "Honest execution status: completed | partial | missing_input | empty_input",
+    "summary": "Concise synthesis of audited facets and primary findings",
+    "findings": "List of verified issues with finding_id, category, severity, severity_rationale, locator, quote, suggested_revision, acceptance_criterion",
+    "consistent_items": "List of verified consistent or non-defect facets",
+    "needs_verification": "Items requiring external verification or missing source details",
+    "missing_information": "Explicit list of missing or unreadable inputs if any",
+    "uncertainty": "Documented scope or evidence boundaries",
+    "verification": "Structured self-verification metrics"
+  }
+}

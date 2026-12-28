@@ -1,71 +1,47 @@
-# Container & package resource manifest for LunzhengAuditor (zh-CN Wave-2)
-package_id: lunzheng-consistency-auditor
-schema_revision: "2.1"
-primary_language: zh-CN
-offline_only: true
-deterministic_pipeline: true
+skill:
+  name: manuscript-argument-consistency-reviewer
+  version: "1.0.0"
+  entrypoint: SKILL.md
+  category: review
 
-container_resources:
-  - kind: data
-    name: interface-example
-  - kind: document
-    name: execution-contract
-  - kind: document
-    name: scientific-tools-provenance
-  - kind: tool
-    name: scientific-python
-  - kind: tool
-    name: official-deepseek-harness
-  - kind: tool
-    name: pdf-text-tool
-  - kind: tool
-    name: pdf-render-tool
-  - kind: tool
-    name: ocr-tool
-  - kind: tool
-    name: latex-compiler
-  - kind: tool
-    name: office-renderer
-  - kind: tool
-    name: browser-automation
-  - kind: tool
-    name: font-discovery
-
-python_runtime:
-  min_version: "3.10"
-  required_dependencies:
-    - stdlib
-  optional_guarded_imports:
+execution:
+  offline_only: true
+  python_min: "3.10"
+  hard_dependencies:
+    - python-stdlib
+  optional_extractors:
     - fitz
-    - pdfplumber
     - pypdf
-    - docx
+    - pdfplumber
+    - python-docx
     - openpyxl
+    - pyyaml
+    - pandas
 
-entrypoints:
-  stage_cli: cli/shencha_cli.py
-  three_state_wrapper: scripts/run_skill_safe.py
+cli:
+  entry: scripts/run_skill.py
+  package: scripts/arg_consistency_review
+  modes:
+    - index
+    - audit
+    - oneshot
+    - --selftest
 
-deliverables:
-  result_json: /app/output/result.json
-  result_json_max_bytes: 22528
-  primary_report: /app/output/argument-review-report.md
-  companion_files:
-    - /app/output/logic-review.md
-    - /app/output/section_metrics_ledger.csv
-    - /app/output/argument-map.json
-    - /app/output/coverage-map.json
-    - /app/output/cross-section-matrix.csv
-    - /app/output/findings-checklist.csv
+paths:
+  input_root: /input
+  case_file: /input/case.json
+  work_root: /app/work
+  indexed_manuscript: /app/work/indexed_manuscript.md
+  audit_brief: /app/work/audit_brief.md
+  output_root: /app/output
+  primary_result: /app/output/result.json
 
-bundled_references:
-  - references/cross_section_and_voice_rubric.md
-  - references/stats_reconciliation_and_severity.md
-  - references/contract_schema_and_degradation.md
+references:
+  - references/severity_and_evidence_rubric.md
+  - references/cross_section_and_prisma_checks.md
 
-bundled_samples:
-  - samples/example_walkthrough.md
-  - samples/seagrass_sediment_case/case.json
-  - samples/seagrass_sediment_case/task.md
-  - samples/seagrass_sediment_case/manuscript_fulltext.md
-  - samples/seagrass_sediment_case/table1_estuary_metrics.csv
+examples:
+  - examples/alpine_glacier_runoff_review/case.json
+  - examples/alpine_glacier_runoff_review/task.md
+  - examples/alpine_glacier_runoff_review/manuscript.md
+  - examples/alpine_glacier_runoff_review/runoff_summary.csv
