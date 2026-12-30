@@ -1,7 +1,8 @@
-"""Zero-truncation multi-format manuscript parser and locator indexer."""
+"""Zero-truncation multi-format manuscript parser, reference indexer, and dynamic contract extractor."""
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import json
@@ -14,55 +15,6 @@ import zlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
-
-try:
-    import fitz
-except ImportError:
-    fitz = None
-
-try:
-    import pypdf
-except ImportError:
-    pypdf = None
-
-try:
-    import pdfplumber
-except ImportError:
-    pdfplumber = None
-
-try:
-    import docx
-except ImportError:
-    docx = None
-
-try:
-    import openpyxl
-except ImportError:
-    openpyxl = None
-
-try:
-    import yaml
-except ImportError:
-    yaml = None
-
-pandas = None
-
-
-def _get_optional_pandas() -> Any:
-    global pandas
-    if pandas is not None:
-        return pandas
-    try:
-        import warnings
-
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            import pandas as _pd
-        pandas = _pd
-    except ImportError:
-        pandas = None
-    return pandas
-
 
 SECTION_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("abstract", (r"^abstract\b", r"^summary\b", r"^摘\s*要", r"^内容提要")),
@@ -85,11 +37,11 @@ SECTION_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     ("results", (r"^results?\b", r"^findings?\b", r"^experiments?\b", r"^结\s*果", r"^实验结果", r"^主要发现")),
     ("tables_figures", (r"^tables?\b", r"^figures?\b", r"^supplementary\s+table", r"^表\s*\d", r"^图\s*\d")),
-    ("discussion", (r"^discussion\b", r"^讨\s*论", r"^分析与讨论")),
+    ("discussion", (r"^discussion\b", r"^interpretation\b", r"^讨\s*论", r"^分析与讨论")),
     ("limitations", (r"^limitations?\b", r"^局限性", r"^研究局限")),
     ("conclusion", (r"^conclusions?\b", r"^concluding\s+remarks?", r"^结\s*论", r"^总\s*结")),
     ("references", (r"^references?\b", r"^bibliography\b", r"^参考文献")),
-    ("supplement", (r"^supplement", r"^appendix\b", r"^补充材料", r"^附\s*录")),
+    ("supplement", (r"^supplement", r"^supporting\s+information", r"^extended\s+data", r"^appendix\b", r"^补充材料", r"^附\s*录")),
 )
 
 SECTION_CODE_MAP: dict[str, str] = {
@@ -107,16 +59,35 @@ SECTION_CODE_MAP: dict[str, str] = {
 }
 
 ABBREV_GUARD = re.compile(
-    r"\b(?:Fig|Figs|Tab|Eq|Eqs|Ref|Refs|Dr|Prof|Mr|Ms|No|Vol|vs|et\s+al|e\.g|i\.e|cf|approx)\.",
+    r"\b(?:Fig|Figs|Tab|Eq|Eqs|Ref|Refs|Dr|Prof|Mr|Ms|No|Vol|vs|et\s+al|e\.g|i\.e|cf|approx|Suppl)\.",
     re.IGNORECASE,
 )
 FIGURE_CAPTION_RE = re.compile(r"^\s*(?:Figure|Fig\.?|图)\s*([S]?\d+[A-Za-z]?)\s*[:：.\-—]\s*(.+)$", re.IGNORECASE)
 TABLE_CAPTION_RE = re.compile(r"^\s*(?:Table|Tab\.?|表)\s*([S]?\d+[A-Za-z]?)\s*[:：.\-—]\s*(.+)$", re.IGNORECASE)
-HEADING_NUM_PREFIX_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+|[IVXLC]+\.\s+|第[一二三四五六七八九十\d]+[章节部分]\s*|[一二三四五六七八九十]+、\s*)")
+HEADING_NUM_PREFIX_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)*\.?\s+|[IVXLC]+\.\s+|第[一二三四五六七八九十\d]+[章节部分]\s*|[一二三四五六七八九十]+、\s*)"
+)
+REF_ENTRY_NUM_RE = re.compile(r"^\s*(?:\[(\d{1,3})\]|(\d{1,3})[.)])\s+(.+)$")
 SUPPORTED_MATERIAL_EXTS = {
-    ".pdf", ".md", ".markdown", ".txt", ".docx", ".csv", ".tsv", ".xlsx", ".json", ".yaml", ".yml", ".tex", ".html", ".htm",
+    ".pdf", ".md", ".markdown", ".txt", ".rst", ".docx", ".csv", ".tsv", ".xlsx", ".json", ".yaml", ".yml", ".tex", ".html", ".htm",
 }
-SKIP_FILENAMES = {"case.json", "task.md", "rubric.json", "metadata.json"}
+SKIP_FILENAMES = {"case.json", "input.json", "task.md", "rubric.json", "metadata.json"}
+SCHEMA_META_KEYS = {
+    "$schema", "$id", "type", "title", "description", "additionalProperties",
+    "properties", "required", "definitions", "$defs", "fields", "items",
+}
+CHUNK_BYTE_THRESHOLD = 45000
+CHUNK_TARGET_BYTES = 34000
+
+
+def _lazy_import(module_name: str) -> Any:
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return __import__(module_name)
+    except ImportError:
+        return None
+    except Exception:
+        return None
 
 
 @dataclass
@@ -173,6 +144,16 @@ class DocumentQuality:
 
 
 @dataclass
+class ContractSpec:
+    keys: list[str] = field(default_factory=list)
+    key_types: dict[str, str] = field(default_factory=dict)
+    status_enum: list[str] = field(default_factory=list)
+    status_is_object: bool = False
+    declared_paths: dict[str, str] = field(default_factory=dict)
+    recommended_complete_status: str = "answered"
+
+
+@dataclass
 class IndexedCorpus:
     case_id: str
     case_meta: dict[str, Any]
@@ -181,12 +162,18 @@ class IndexedCorpus:
     review_facets: list[str]
     task_text: str
     input_state: str
+    contract_spec: ContractSpec = field(default_factory=ContractSpec)
+    explicit_facets_declared: bool = False
+    typed_finding_labels: list[str] = field(default_factory=list)
     documents: list[DocumentQuality] = field(default_factory=list)
     sections: dict[str, list[SentenceSpan]] = field(default_factory=dict)
     all_sentences: list[SentenceSpan] = field(default_factory=list)
     tables: list[TableRecord] = field(default_factory=list)
     figures: list[FigureRecord] = field(default_factory=list)
+    reference_entries: dict[str, str] = field(default_factory=dict)
     full_clean_text: str = ""
+    raw_texts: dict[str, str] = field(default_factory=dict)
+    read_targets: list[str] = field(default_factory=list)
     parse_warnings: list[str] = field(default_factory=list)
     unreadable_files: list[str] = field(default_factory=list)
 
@@ -195,80 +182,207 @@ class IndexedCorpus:
             "case_id": self.case_id,
             "input_state": self.input_state,
             "contract_keys": self.contract_keys,
+            "contract_spec": asdict(self.contract_spec),
             "review_facets": self.review_facets,
+            "explicit_facets_declared": self.explicit_facets_declared,
+            "typed_finding_labels": self.typed_finding_labels,
             "document_count": len(self.documents),
             "sentence_count": len(self.all_sentences),
             "table_count": len(self.tables),
             "figure_count": len(self.figures),
+            "reference_entry_count": len(self.reference_entries),
             "section_counts": {k: len(v) for k, v in self.sections.items()},
+            "read_targets": self.read_targets,
             "parse_warnings": self.parse_warnings,
             "unreadable_files": self.unreadable_files,
             "documents": [asdict(d) for d in self.documents],
             "tables": [asdict(t) for t in self.tables],
             "figures": [asdict(f) for f in self.figures],
+            "reference_entries": self.reference_entries,
             "sentences": [asdict(s) for s in self.all_sentences],
         }
 
 
 class ContractExtractor:
-    """Resolve dynamic output_contract shapes (dict, list, or JSON Schema) without hardcoding fields."""
+    """Resolve dynamic output_contract shapes (dict, list, JSON Schema, nested fields) without hardcoding."""
 
-    @staticmethod
-    def extract_keys(contract: Any) -> list[str]:
-        keys: list[str] = []
+    @classmethod
+    def extract_spec(cls, contract: Any) -> ContractSpec:
+        spec = ContractSpec()
         if isinstance(contract, dict):
             if isinstance(contract.get("properties"), dict):
-                for k in contract["properties"].keys():
-                    if isinstance(k, str) and k not in keys:
-                        keys.append(k)
+                cls._ingest_mapping(contract["properties"], spec)
                 for req in contract.get("required") or []:
-                    if isinstance(req, str) and req not in keys:
-                        keys.append(req)
+                    if isinstance(req, str) and req not in spec.keys:
+                        spec.keys.append(req)
             elif isinstance(contract.get("fields"), list):
-                keys.extend(ContractExtractor._from_list(contract["fields"]))
+                cls._ingest_list(contract["fields"], spec)
+            elif isinstance(contract.get("fields"), dict):
+                cls._ingest_mapping(contract["fields"], spec)
             else:
-                for k in contract.keys():
-                    if isinstance(k, str) and k not in keys:
-                        keys.append(k)
+                cls._ingest_mapping(contract, spec)
         elif isinstance(contract, list):
-            keys.extend(ContractExtractor._from_list(contract))
-        return keys
+            cls._ingest_list(contract, spec)
 
-    @staticmethod
-    def _from_list(items: list[Any]) -> list[str]:
-        out: list[str] = []
+        spec.recommended_complete_status = cls._choose_complete_status(spec)
+        return spec
+
+    @classmethod
+    def extract_keys(cls, contract: Any) -> list[str]:
+        return cls.extract_spec(contract).keys
+
+    @classmethod
+    def _ingest_mapping(cls, mapping: dict[str, Any], spec: ContractSpec) -> None:
+        for k, val in mapping.items():
+            if not isinstance(k, str) or k in SCHEMA_META_KEYS:
+                continue
+            if k not in spec.keys:
+                spec.keys.append(k)
+            spec.key_types[k] = cls._infer_type(k, val)
+            if k.lower() == "status":
+                cls._inspect_status_descriptor(val, spec)
+            path_hint = cls._extract_path_hint(val)
+            if path_hint:
+                spec.declared_paths[k] = path_hint
+
+    @classmethod
+    def _ingest_list(cls, items: list[Any], spec: ContractSpec) -> None:
         for item in items:
-            if isinstance(item, str) and item.strip() and item not in out:
-                out.append(item.strip())
+            if isinstance(item, str) and item.strip():
+                key = item.strip()
+                if key not in spec.keys:
+                    spec.keys.append(key)
+                    spec.key_types[key] = cls._infer_type(key, "")
             elif isinstance(item, dict):
                 cand = item.get("name") or item.get("key") or item.get("field") or item.get("id")
-                if isinstance(cand, str) and cand.strip() and cand not in out:
-                    out.append(cand.strip())
-        return out
+                if isinstance(cand, str) and cand.strip():
+                    key = cand.strip()
+                    if key not in spec.keys:
+                        spec.keys.append(key)
+                    spec.key_types[key] = cls._infer_type(key, item)
+                    if key.lower() == "status":
+                        cls._inspect_status_descriptor(item, spec)
+                    path_hint = cls._extract_path_hint(item)
+                    if path_hint:
+                        spec.declared_paths[key] = path_hint
 
     @staticmethod
-    def extract_facets(case_meta: dict[str, Any], task_text: str) -> list[str]:
+    def _infer_type(key: str, val: Any) -> str:
+        if isinstance(val, dict):
+            t = str(val.get("type") or "").strip().lower()
+            if t in {"array", "list", "object", "dict", "string", "str", "boolean", "bool", "number", "integer", "path"}:
+                return "array" if t == "list" else ("object" if t == "dict" else ("string" if t == "str" else t))
+            if "properties" in val:
+                return "object"
+            if "items" in val:
+                return "array"
+        if isinstance(val, list):
+            return "array"
+        if isinstance(val, str):
+            low = val.strip().lower()
+            if low in {"array", "list"} or low.startswith(("list of", "array of")):
+                return "array"
+            if low in {"object", "dict"} or low.startswith(("object ", "dict ", "structured ", "mapping ")):
+                return "object"
+            if low in {"boolean", "bool"}:
+                return "boolean"
+            if low in {"number", "float", "integer", "int"}:
+                return "number"
+            if low == "path":
+                return "path"
+            if low in {"string", "str"} or "string" in low or "concise" in low:
+                return "string"
+        klow = key.lower()
+        if any(klow.endswith(suf) for suf in ("findings", "items", "checks", "verdicts", "revisions", "exclusions", "sources", "uncertainties", "evidence", "issues", "defects", "warnings")):
+            return "array"
+        if any(tok in klow for tok in ("coverage", "verification", "metrics", "breakdown", "map")) and klow != "argument_map":
+            return "object"
+        return "string"
+
+    @staticmethod
+    def _inspect_status_descriptor(val: Any, spec: ContractSpec) -> None:
+        if isinstance(val, dict):
+            if str(val.get("type") or "").strip().lower() == "object":
+                spec.status_is_object = True
+            enum_vals = val.get("enum")
+            if isinstance(enum_vals, list):
+                spec.status_enum = [str(x).strip() for x in enum_vals if str(x).strip()]
+            desc = str(val.get("description") or "")
+        elif isinstance(val, str):
+            desc = val
+        else:
+            desc = ""
+        if not spec.status_enum and "|" in desc:
+            tail = desc.split(":", 1)[-1] if ":" in desc else desc
+            parts = [re.sub(r"[^a-zA-Z0-9_]", "", p.strip()) for p in tail.split("|")]
+            cleaned = [p for p in parts if p]
+            if len(cleaned) >= 2:
+                spec.status_enum = cleaned
+
+    @staticmethod
+    def _extract_path_hint(val: Any) -> str:
+        if isinstance(val, dict):
+            if str(val.get("type") or "").lower() == "path":
+                for pk in ("path", "default", "filename", "target"):
+                    pv = val.get(pk)
+                    if isinstance(pv, str) and pv.strip():
+                        return pv.strip()
+        elif isinstance(val, str):
+            m = re.search(r"(/app/output/[A-Za-z0-9_.\-/]+\.(?:md|csv|json|txt))", val)
+            if m:
+                return m.group(1)
+        return ""
+
+    @staticmethod
+    def _choose_complete_status(spec: ContractSpec) -> str:
+        if spec.status_enum:
+            low_map = {e.lower(): e for e in spec.status_enum}
+            for pref in ("answered", "completed", "complete", "success", "ok", "done"):
+                if pref in low_map:
+                    return low_map[pref]
+        return "answered"
+
+    @staticmethod
+    def extract_facets(case_meta: dict[str, Any], task_text: str) -> tuple[list[str], bool]:
         facets: list[str] = []
-        for key in ("review_facets", "facets", "check_items", "checklist", "evaluation_dimensions", "rubric_items"):
+        explicit = False
+        for key in (
+            "review_facets", "facets", "audit_facets", "check_items",
+            "checklist", "audit_dimensions", "evaluation_dimensions", "rubric_items", "review_dimensions",
+        ):
             val = case_meta.get(key)
-            if isinstance(val, list):
+            if isinstance(val, list) and val:
+                explicit = True
                 for entry in val:
                     if isinstance(entry, str) and entry.strip():
-                        facets.append(entry.strip())
+                        if entry.strip() not in facets:
+                            facets.append(entry.strip())
                     elif isinstance(entry, dict):
-                        label = entry.get("name") or entry.get("facet") or entry.get("id") or entry.get("title")
-                        if isinstance(label, str) and label.strip():
+                        label = entry.get("facet_id") or entry.get("name") or entry.get("facet") or entry.get("id") or entry.get("title")
+                        if isinstance(label, str) and label.strip() and label.strip() not in facets:
                             facets.append(label.strip())
-            elif isinstance(val, dict):
+            elif isinstance(val, dict) and val:
+                explicit = True
                 for k in val.keys():
-                    if isinstance(k, str) and k.strip():
+                    if isinstance(k, str) and k.strip() and k.strip() not in facets:
                         facets.append(k.strip())
         if not facets and task_text:
             for m in re.finditer(r"(?m)^\s*(?:\d+[\.\)、]|[-*])\s*\*{0,2}([^:\n：]{3,42})\*{0,2}\s*[:：]", task_text):
                 cand = m.group(1).strip()
                 if cand and cand not in facets:
                     facets.append(cand)
-        return facets[:24]
+        return facets[:24], explicit
+
+    @staticmethod
+    def extract_typed_labels(case_meta: dict[str, Any]) -> list[str]:
+        out: list[str] = []
+        for tk in ("typed_findings", "finding_types", "defect_types", "verdict_types", "categories"):
+            val = case_meta.get(tk)
+            if isinstance(val, list):
+                for item in val:
+                    if isinstance(item, str) and item.strip() and item.strip() not in out:
+                        out.append(item.strip())
+        return out
 
 
 class ManuscriptIndexer:
@@ -301,25 +415,33 @@ class ManuscriptIndexer:
                 parse_warnings=[f"Input directory does not exist: {input_dir.name}"],
             )
 
-        resolved_case = case_path if case_path is not None else (input_dir / "case.json")
+        resolved_case = case_path if case_path is not None else self._find_case_file(input_dir)
         case_meta, case_err = self._load_case_json(resolved_case)
         task_text = self._load_task_md(input_dir)
-        case_id = str(case_meta.get("case_id") or case_meta.get("id") or "unknown").strip() or "unknown"
+        case_id = str(
+            case_meta.get("case_id") or case_meta.get("id") or case_meta.get("task_id") or "unknown"
+        ).strip() or "unknown"
         output_contract = (
             case_meta.get("output_contract")
             or case_meta.get("output_schema")
             or case_meta.get("expected_output")
+            or case_meta.get("schema")
+            or case_meta.get("contract")
             or {}
         )
-        contract_keys = ContractExtractor.extract_keys(output_contract)
-        review_facets = ContractExtractor.extract_facets(case_meta, task_text)
+        contract_spec = ContractExtractor.extract_spec(output_contract)
+        review_facets, explicit_facets = ContractExtractor.extract_facets(case_meta, task_text)
+        typed_labels = ContractExtractor.extract_typed_labels(case_meta)
 
         corpus = IndexedCorpus(
             case_id=case_id,
             case_meta=case_meta,
             output_contract=output_contract,
-            contract_keys=contract_keys,
+            contract_keys=contract_spec.keys,
+            contract_spec=contract_spec,
             review_facets=review_facets,
+            explicit_facets_declared=explicit_facets,
+            typed_finding_labels=typed_labels,
             task_text=task_text,
             input_state="ok",
         )
@@ -349,6 +471,7 @@ class ManuscriptIndexer:
                 page_count=1,
             )
             corpus.documents.append(qual)
+            corpus.raw_texts[qual.source_file] = embedded_text
             self._segment_pages(corpus, doc_id, qual.source_file, [(1, embedded_text)])
             text_chunks.append(embedded_text)
 
@@ -356,8 +479,10 @@ class ManuscriptIndexer:
             doc_counter += 1
             doc_id = f"D{doc_counter}"
             rel = self._safe_rel(fpath, input_dir)
-            pages, qual, extra_tables = self._extract_file(fpath, rel, doc_id)
+            pages, qual, extra_tables, raw_doc_text = self._extract_file(fpath, rel, doc_id)
             corpus.documents.append(qual)
+            if raw_doc_text:
+                corpus.raw_texts[rel] = raw_doc_text
             if not qual.readable:
                 corpus.unreadable_files.append(rel)
                 corpus.parse_warnings.extend(qual.notes)
@@ -373,8 +498,10 @@ class ManuscriptIndexer:
                 text_chunks.append("\n".join(txt for _, txt in pages))
 
         corpus.full_clean_text = "\n\n".join(ch for ch in text_chunks if ch.strip())
+        self._index_reference_entries(corpus)
+
         if not corpus.all_sentences and not corpus.tables:
-            if corpus.unreadable_files:
+            if corpus.unreadable_files or any(d.likely_scanned for d in corpus.documents):
                 corpus.input_state = "partial_unreadable"
             else:
                 corpus.input_state = "empty_input"
@@ -385,9 +512,16 @@ class ManuscriptIndexer:
 
     def write_work_artifacts(self, corpus: IndexedCorpus, work_dir: Path) -> dict[str, str]:
         work_dir.mkdir(parents=True, exist_ok=True)
+        md_text = self.render_indexed_markdown(corpus)
         md_path = work_dir / "indexed_manuscript.md"
+        md_path.write_text(md_text, encoding="utf-8")
+
+        read_targets = [md_path.name]
+        if len(md_text.encode("utf-8")) > CHUNK_BYTE_THRESHOLD:
+            read_targets = self._write_chunks(md_text, work_dir)
+        corpus.read_targets = read_targets
+
         manifest_path = work_dir / "index_manifest.json"
-        md_path.write_text(self.render_indexed_markdown(corpus), encoding="utf-8")
         manifest_path.write_text(
             json.dumps(corpus.to_manifest_dict(), ensure_ascii=False, separators=(",", ":")),
             encoding="utf-8",
@@ -395,14 +529,43 @@ class ManuscriptIndexer:
         return {
             "indexed_manuscript_md": str(md_path),
             "index_manifest_json": str(manifest_path),
+            "read_targets": ",".join(read_targets),
         }
+
+    @staticmethod
+    def _write_chunks(full_md: str, work_dir: Path) -> list[str]:
+        targets: list[str] = []
+        lines = full_md.splitlines(keepends=True)
+        buf: list[str] = []
+        cur_bytes = 0
+        chunk_idx = 0
+
+        def _flush() -> None:
+            nonlocal chunk_idx, cur_bytes
+            if not buf:
+                return
+            chunk_idx += 1
+            cname = f"manuscript_chunk_{chunk_idx:02d}.md"
+            (work_dir / cname).write_text("".join(buf), encoding="utf-8")
+            targets.append(cname)
+            buf.clear()
+            cur_bytes = 0
+
+        for ln in lines:
+            lb = len(ln.encode("utf-8"))
+            if cur_bytes + lb > CHUNK_TARGET_BYTES and buf:
+                _flush()
+            buf.append(ln)
+            cur_bytes += lb
+        _flush()
+        return targets
 
     def render_indexed_markdown(self, corpus: IndexedCorpus) -> str:
         lines: list[str] = [
             f"# Indexed Manuscript Corpus (case_id: {corpus.case_id})",
             "",
             f"- input_state: `{corpus.input_state}`",
-            f"- documents: `{len(corpus.documents)}` | sentences: `{len(corpus.all_sentences)}` | tables: `{len(corpus.tables)}` | figures: `{len(corpus.figures)}`",
+            f"- documents: `{len(corpus.documents)}` | sentences: `{len(corpus.all_sentences)}` | tables: `{len(corpus.tables)}` | figures: `{len(corpus.figures)}` | references: `{len(corpus.reference_entries)}`",
         ]
         if corpus.parse_warnings:
             lines.append("- parse_warnings:")
@@ -472,6 +635,14 @@ class ManuscriptIndexer:
             return path.name
 
     @staticmethod
+    def _find_case_file(input_dir: Path) -> Path:
+        for name in ("case.json", "input.json"):
+            cand = input_dir / name
+            if cand.is_file():
+                return cand
+        return input_dir / "case.json"
+
+    @staticmethod
     def _load_case_json(path: Path) -> tuple[dict[str, Any], str | None]:
         if not path.is_file():
             return {}, "case.json not found in input directory"
@@ -496,6 +667,10 @@ class ManuscriptIndexer:
     @staticmethod
     def _extract_embedded_case_manuscript(case_meta: dict[str, Any]) -> str:
         chunks: list[str] = []
+        if isinstance(case_meta.get("sections"), dict):
+            for sec_name, sec_body in case_meta["sections"].items():
+                if isinstance(sec_body, str) and len(sec_body.strip()) >= 14:
+                    chunks.append(f"## {sec_name}\n{sec_body.strip()}")
         for k in ("manuscript_text", "paper_text", "full_text", "source_text", "excerpt", "document_text", "article_text"):
             v = case_meta.get(k)
             if isinstance(v, str) and len(v.strip()) > 30:
@@ -520,12 +695,12 @@ class ManuscriptIndexer:
 
     def _extract_file(
         self, fpath: Path, rel: str, doc_id: str
-    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord]]:
+    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord], str]:
         ext = fpath.suffix.lower()
         size = fpath.stat().st_size
         if size == 0:
             qual = DocumentQuality(rel, ext.lstrip("."), "none", 0, 0, 0, readable=False, notes=[f"Zero-byte file: {rel}"])
-            return [], qual, []
+            return [], qual, [], ""
 
         if ext == ".pdf":
             return self._extract_pdf(fpath, rel, doc_id, size)
@@ -543,55 +718,68 @@ class ManuscriptIndexer:
 
     def _extract_pdf(
         self, fpath: Path, rel: str, doc_id: str, size: int
-    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord]]:
+    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord], str]:
         pages: list[tuple[int | None, str]] = []
         tables: list[TableRecord] = []
         extractor = "none"
         notes: list[str] = []
 
-        if fitz is not None:
+        fitz_mod = _lazy_import("fitz")
+        if fitz_mod is not None:
             try:
-                with fitz.open(str(fpath)) as doc:
-                    extractor = "pymupdf"
-                    for idx, page in enumerate(doc, start=1):
-                        pages.append((idx, page.get_text("text") or ""))
+                with contextlib.redirect_stderr(io.StringIO()):
+                    try:
+                        fitz_mod.TOOLS.mupdf_display_errors(False)
+                        fitz_mod.TOOLS.mupdf_display_warnings(False)
+                    except Exception:
+                        pass
+                    with fitz_mod.open(str(fpath)) as doc:
+                        extractor = "pymupdf"
+                        for idx, page in enumerate(doc, start=1):
+                            pages.append((idx, page.get_text("text") or ""))
             except Exception as exc:
                 notes.append(f"pymupdf failed on {rel}: {type(exc).__name__}")
                 pages = []
 
-        if not pages and pdfplumber is not None:
-            try:
-                with pdfplumber.open(str(fpath)) as doc:
-                    extractor = "pdfplumber"
-                    for idx, page in enumerate(doc.pages, start=1):
-                        pages.append((idx, page.extract_text() or ""))
-                        for t_idx, raw_tbl in enumerate(page.extract_tables() or [], start=1):
-                            clean_rows = [[str(c or "").strip() for c in r] for r in raw_tbl if r]
-                            if len(clean_rows) >= 2:
-                                tables.append(
-                                    TableRecord(
-                                        table_id=f"{doc_id}.P{idx}.T{t_idx}",
-                                        source_file=rel,
-                                        caption=f"PDF Page {idx} Table {t_idx}",
-                                        headers=clean_rows[0],
-                                        rows=clean_rows[1:],
-                                        anchor_id=f"{doc_id}.TBL.P{idx}.{t_idx}",
-                                        line_start=idx,
-                                    )
-                                )
-            except Exception as exc:
-                notes.append(f"pdfplumber failed on {rel}: {type(exc).__name__}")
-                pages = []
+        if not pages:
+            pdfplumber_mod = _lazy_import("pdfplumber")
+            if pdfplumber_mod is not None:
+                try:
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        with pdfplumber_mod.open(str(fpath)) as doc:
+                            extractor = "pdfplumber"
+                            for idx, page in enumerate(doc.pages, start=1):
+                                pages.append((idx, page.extract_text() or ""))
+                                for t_idx, raw_tbl in enumerate(page.extract_tables() or [], start=1):
+                                    clean_rows = [[str(c or "").strip() for c in r] for r in raw_tbl if r]
+                                    if len(clean_rows) >= 2:
+                                        tables.append(
+                                            TableRecord(
+                                                table_id=f"{doc_id}.P{idx}.T{t_idx}",
+                                                source_file=rel,
+                                                caption=f"PDF Page {idx} Table {t_idx}",
+                                                headers=clean_rows[0],
+                                                rows=clean_rows[1:],
+                                                anchor_id=f"{doc_id}.TBL.P{idx}.{t_idx}",
+                                                line_start=idx,
+                                            )
+                                        )
+                except Exception as exc:
+                    notes.append(f"pdfplumber failed on {rel}: {type(exc).__name__}")
+                    pages = []
 
-        if not pages and pypdf is not None:
-            try:
-                reader = pypdf.PdfReader(str(fpath))
-                extractor = "pypdf"
-                for idx, page in enumerate(reader.pages, start=1):
-                    pages.append((idx, page.extract_text() or ""))
-            except Exception as exc:
-                notes.append(f"pypdf failed on {rel}: {type(exc).__name__}")
-                pages = []
+        if not pages:
+            pypdf_mod = _lazy_import("pypdf")
+            if pypdf_mod is not None:
+                try:
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        reader = pypdf_mod.PdfReader(str(fpath))
+                        extractor = "pypdf"
+                        for idx, page in enumerate(reader.pages, start=1):
+                            pages.append((idx, page.extract_text() or ""))
+                except Exception as exc:
+                    notes.append(f"pypdf failed on {rel}: {type(exc).__name__}")
+                    pages = []
 
         if not pages and shutil.which("pdftotext"):
             try:
@@ -639,7 +827,7 @@ class ManuscriptIndexer:
             readable=total_chars > 0,
             notes=notes,
         )
-        return pages, qual, tables
+        return pages, qual, tables, combined
 
     @staticmethod
     def _stdlib_pdf_extract(raw: bytes) -> str:
@@ -663,15 +851,16 @@ class ManuscriptIndexer:
 
     def _extract_docx(
         self, fpath: Path, rel: str, doc_id: str, size: int
-    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord]]:
+    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord], str]:
         paragraphs: list[str] = []
         tables: list[TableRecord] = []
         extractor = "none"
         notes: list[str] = []
 
-        if docx is not None:
+        docx_mod = _lazy_import("docx")
+        if docx_mod is not None:
             try:
-                document = docx.Document(str(fpath))
+                document = docx_mod.Document(str(fpath))
                 extractor = "python-docx"
                 for p in document.paragraphs:
                     if p.text.strip():
@@ -738,19 +927,20 @@ class ManuscriptIndexer:
             readable=bool(joined or tables),
             notes=notes,
         )
-        return ([(1, joined)] if joined else []), qual, tables
+        return ([(1, joined)] if joined else []), qual, tables, joined
 
     def _extract_xlsx(
         self, fpath: Path, rel: str, doc_id: str, size: int
-    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord]]:
+    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord], str]:
         tables: list[TableRecord] = []
         prose_rows: list[str] = []
         extractor = "none"
         notes: list[str] = []
 
-        if openpyxl is not None:
+        openpyxl_mod = _lazy_import("openpyxl")
+        if openpyxl_mod is not None:
             try:
-                wb = openpyxl.load_workbook(str(fpath), data_only=True, read_only=True)
+                wb = openpyxl_mod.load_workbook(str(fpath), data_only=True, read_only=True)
                 extractor = "openpyxl"
                 for s_idx, sheet_name in enumerate(wb.sheetnames, start=1):
                     ws = wb[sheet_name]
@@ -828,16 +1018,16 @@ class ManuscriptIndexer:
             readable=bool(tables),
             notes=notes,
         )
-        return ([(1, "## Tables\n" + joined)] if joined else []), qual, tables
+        return ([(1, "## Tables\n" + joined)] if joined else []), qual, tables, joined
 
     def _extract_delimited(
         self, fpath: Path, rel: str, doc_id: str, size: int, delimiter: str
-    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord]]:
+    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord], str]:
         raw = self._read_text_with_fallback(fpath)
         rows = [row for row in csv.reader(io.StringIO(raw), delimiter=delimiter) if any(c.strip() for c in row)]
         if not rows:
             qual = DocumentQuality(rel, "csv", "stdlib_csv", size, 0, 0, readable=False, notes=[f"Empty table file: {rel}"])
-            return [], qual, []
+            return [], qual, [], ""
         headers = [c.strip() for c in rows[0]]
         body = [[c.strip() for c in r] for r in rows[1:]]
         tbl = TableRecord(
@@ -849,7 +1039,7 @@ class ManuscriptIndexer:
             anchor_id=f"{doc_id}.TBL.01",
             line_start=1,
         )
-        prose = "## Tables\n" + "\n".join(self._table_rows_to_lines(rel, headers, body))
+        prose = "## Tables\n" + "\n\n".join(self._table_rows_to_lines(rel, headers, body))
         qual = DocumentQuality(
             source_file=rel,
             file_kind="csv",
@@ -859,11 +1049,11 @@ class ManuscriptIndexer:
             page_count=1,
             readable=True,
         )
-        return [(1, prose)], qual, [tbl]
+        return [(1, prose)], qual, [tbl], raw + "\n" + prose
 
     def _extract_json_material(
         self, fpath: Path, rel: str, doc_id: str, size: int
-    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord]]:
+    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord], str]:
         raw = self._read_text_with_fallback(fpath)
         notes: list[str] = []
         try:
@@ -882,17 +1072,18 @@ class ManuscriptIndexer:
             readable=bool(flattened.strip()),
             notes=notes,
         )
-        return ([(1, flattened)] if flattened.strip() else []), qual, []
+        return ([(1, flattened)] if flattened.strip() else []), qual, [], raw
 
     def _extract_yaml_material(
         self, fpath: Path, rel: str, doc_id: str, size: int
-    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord]]:
+    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord], str]:
         raw = self._read_text_with_fallback(fpath)
         extractor = "stdlib_text"
         text = raw
-        if yaml is not None:
+        yaml_mod = _lazy_import("yaml")
+        if yaml_mod is not None:
             try:
-                loaded = yaml.safe_load(raw)
+                loaded = yaml_mod.safe_load(raw)
                 if loaded is not None:
                     text = self._flatten_structured(loaded)
                     extractor = "pyyaml"
@@ -907,11 +1098,11 @@ class ManuscriptIndexer:
             page_count=1,
             readable=bool(text.strip()),
         )
-        return ([(1, text)] if text.strip() else []), qual, []
+        return ([(1, text)] if text.strip() else []), qual, [], raw
 
     def _extract_text_file(
         self, fpath: Path, rel: str, doc_id: str, size: int, is_html: bool = False
-    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord]]:
+    ) -> tuple[list[tuple[int | None, str]], DocumentQuality, list[TableRecord], str]:
         raw = self._read_text_with_fallback(fpath)
         if is_html:
             raw = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", raw)
@@ -928,7 +1119,7 @@ class ManuscriptIndexer:
             likely_truncated=likely_truncated,
             readable=bool(raw.strip()),
         )
-        return ([(1, raw)] if raw.strip() else []), qual, tables
+        return ([(1, raw)] if raw.strip() else []), qual, tables, raw
 
     @staticmethod
     def _read_text_with_fallback(path: Path) -> str:
@@ -947,9 +1138,9 @@ class ManuscriptIndexer:
             pairs = []
             for h, v in zip(headers, row):
                 if h or v:
-                    pairs.append(f"{h}={v}")
+                    pairs.append(f"{h}: {v}")
             if pairs:
-                out.append(f"{label} row {idx}: " + "; ".join(pairs) + ".")
+                out.append(f"{label} row {idx} | " + "; ".join(pairs))
         return out
 
     @classmethod
@@ -1022,11 +1213,30 @@ class ManuscriptIndexer:
             return True
         tail = stripped[-40:]
         if len(stripped) > 1500 and re.search(r"[A-Za-z]{2,}\s*$", tail) and not re.search(r"[\.\?\!。？！\)\]\"”'0-9]$", tail):
-            # Only flag abrupt mid-sentence cutoff if the final line looks like long prose without terminal punctuation
             last_line = stripped.splitlines()[-1].strip()
             if len(last_line) > 85 and not last_line.startswith(("#", "|", "-")):
                 return True
         return False
+
+    @staticmethod
+    def _index_reference_entries(corpus: IndexedCorpus) -> None:
+        ref_spans = corpus.sections.get("references", [])
+        if not ref_spans:
+            return
+        for sp in ref_spans:
+            m = REF_ENTRY_NUM_RE.match(sp.text)
+            if m:
+                idx = m.group(1) or m.group(2)
+                if idx:
+                    corpus.reference_entries[idx] = sp.text[:220]
+            else:
+                # Also index lines separated inside a single reference paragraph
+                for sub_ln in re.split(r"(?=\[\d{1,3}\]\s+)", sp.text):
+                    m2 = REF_ENTRY_NUM_RE.match(sub_ln.strip())
+                    if m2:
+                        idx2 = m2.group(1) or m2.group(2)
+                        if idx2:
+                            corpus.reference_entries[idx2] = sub_ln.strip()[:220]
 
     def _segment_pages(
         self,
@@ -1051,8 +1261,17 @@ class ManuscriptIndexer:
                     return
                 l_start = para_buf[0][0]
                 l_end = para_buf[-1][0]
-                block = " ".join(part.strip() for _, part in para_buf if part.strip())
-                block = re.sub(r"\s{2,}", " ", block).strip()
+                # Unwrap hyphenated line-endings cleanly for PDF prose
+                joined_parts: list[str] = []
+                for _, part in para_buf:
+                    p_str = part.strip()
+                    if not p_str:
+                        continue
+                    if joined_parts and joined_parts[-1].endswith("-") and re.match(r"^[a-z]", p_str):
+                        joined_parts[-1] = joined_parts[-1][:-1] + p_str
+                    else:
+                        joined_parts.append(p_str)
+                block = re.sub(r"\s{2,}", " ", " ".join(joined_parts)).strip()
                 para_buf.clear()
                 if not block:
                     return
@@ -1075,7 +1294,7 @@ class ManuscriptIndexer:
                 sec_code = SECTION_CODE_MAP.get(current_sec_key, "BDY")
                 para_counters[current_sec_key] = para_counters.get(current_sec_key, 0) + 1
                 p_idx = para_counters[current_sec_key]
-                sentences = self._split_sentences(block)
+                sentences = [block] if current_sec_key in {"references", "tables_figures"} else self._split_sentences(block)
                 for s_idx, sent in enumerate(sentences, start=1):
                     c_start = char_cursor
                     c_end = c_start + len(sent)
@@ -1115,6 +1334,12 @@ class ManuscriptIndexer:
                     current_sec_key, current_sec_title = heading_match
                     continue
 
+                if current_sec_key == "references" and REF_ENTRY_NUM_RE.match(stripped):
+                    flush_paragraph()
+                    para_buf.append((global_line, stripped))
+                    flush_paragraph()
+                    continue
+
                 if TABLE_CAPTION_RE.match(stripped):
                     flush_paragraph()
                     para_buf.append((global_line, stripped))
@@ -1129,8 +1354,11 @@ class ManuscriptIndexer:
         if len(line) > 110:
             return None
         is_md_heading = line.startswith("#")
+        is_num_heading = bool(HEADING_NUM_PREFIX_RE.match(line))
         clean = line.lstrip("#").strip().strip("*").strip()
         if not clean:
+            return None
+        if not is_md_heading and not is_num_heading and clean.endswith((".", ",", ";", "。", "，", "；")):
             return None
         norm = HEADING_NUM_PREFIX_RE.sub("", clean).strip()
         norm_lower = norm.lower()
@@ -1138,7 +1366,7 @@ class ManuscriptIndexer:
         for sec_key, patterns in SECTION_PATTERNS:
             for pat in patterns:
                 if re.search(pat, norm_lower):
-                    if is_md_heading or len(clean) <= 58 and not re.search(r"[,;。，]\s*\S{12,}", clean):
+                    if is_md_heading or (len(clean) <= 58 and len(clean.split()) <= 5 and not re.search(r"[,;。，]\s*\S{12,}", clean)):
                         return sec_key, clean
         if is_md_heading:
             return "body", clean

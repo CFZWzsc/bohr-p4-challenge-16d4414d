@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Thin CLI entrypoint for manuscript-argument-consistency-reviewer."""
+"""Thin CLI entrypoint for manuscript-argument-consistency-reviewer (index | audit | oneshot | --selftest)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from arg_consistency_review import (  # noqa: E402
     ClaimAlignmentEngine,
+    CompanionArtifactPublisher,
     ManuscriptIndexer,
     ReviewContractAuditor,
     run_selftest_suite,
@@ -35,6 +36,8 @@ def _emit_compact_json(payload: dict[str, Any]) -> None:
             "status": payload.get("status"),
             "bytes": payload.get("compacted_bytes") or payload.get("result_bytes"),
             "alerts": payload.get("alert_count"),
+            "passed": payload.get("tests_passed"),
+            "total": payload.get("tests_total"),
             "hard_errors": (payload.get("hard_errors") or [])[:3],
             "warnings": (payload.get("warnings") or [])[:3],
         }
@@ -74,25 +77,44 @@ def _resolve_paths(
     return input_dir, case_path, work_dir, result_path
 
 
-def _cmd_index(input_dir: Path, case_path: Path | None, work_dir: Path) -> int:
+def _cmd_index(input_dir: Path, case_path: Path | None, work_dir: Path, result_path: Path) -> int:
+    out_dir = result_path.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
     indexer = ManuscriptIndexer()
     corpus = indexer.index_directory(input_dir, case_path=case_path)
     idx_files = indexer.write_work_artifacts(corpus, work_dir)
     engine = ClaimAlignmentEngine()
     align = engine.analyze(corpus)
     al_files = engine.write_work_artifacts(corpus, align, work_dir)
+    snap_path = CompanionArtifactPublisher.write_numeric_snapshots_csv(align.numeric_snapshots, out_dir)
+
+    fallback_written = False
+    if corpus.input_state in {"missing_input", "empty_input"}:
+        auditor = ReviewContractAuditor()
+        fb_obj = auditor.build_deterministic_oneshot_result(corpus, align)
+        result_path.write_text(json.dumps(fb_obj, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+        CompanionArtifactPublisher.write_fallback_report_md(corpus, align, fb_obj, out_dir)
+        fallback_written = True
+
     _emit_compact_json(
         {
             "ok": True,
             "mode": "index",
             "case_id": corpus.case_id,
             "input_state": corpus.input_state,
+            "recommended_status": corpus.contract_spec.recommended_complete_status,
             "documents": len(corpus.documents),
             "sentences": len(corpus.all_sentences),
             "tables": len(corpus.tables),
+            "references": len(corpus.reference_entries),
+            "snapshots": len(align.numeric_snapshots),
             "contract_keys": corpus.contract_keys,
             "alert_count": len(align.alerts),
+            "consistent_pairs": len(align.consistent_pairs),
             "framing": align.framing_counts,
+            "read_targets": corpus.read_targets,
+            "fallback_written": fallback_written,
+            "pre_rendered": [snap_path.name],
             "work_files": {
                 "indexed_manuscript": Path(idx_files["indexed_manuscript_md"]).name,
                 "audit_brief": Path(al_files["audit_brief_md"]).name,
@@ -119,7 +141,8 @@ def _cmd_audit(input_dir: Path, case_path: Path | None, work_dir: Path, result_p
 
 
 def _cmd_oneshot(input_dir: Path, case_path: Path | None, work_dir: Path, result_path: Path) -> int:
-    result_path.parent.mkdir(parents=True, exist_ok=True)
+    out_dir = result_path.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
     indexer = ManuscriptIndexer()
     corpus = indexer.index_directory(input_dir, case_path=case_path)
     if corpus.input_state not in {"missing_input", "empty_input"}:
@@ -128,9 +151,11 @@ def _cmd_oneshot(input_dir: Path, case_path: Path | None, work_dir: Path, result
     align = engine.analyze(corpus)
     if corpus.input_state not in {"missing_input", "empty_input"}:
         engine.write_work_artifacts(corpus, align, work_dir)
+        CompanionArtifactPublisher.write_numeric_snapshots_csv(align.numeric_snapshots, out_dir)
     auditor = ReviewContractAuditor()
     draft = auditor.build_deterministic_oneshot_result(corpus, align)
     result_path.write_text(json.dumps(draft, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    CompanionArtifactPublisher.write_fallback_report_md(corpus, align, draft, out_dir)
     rep = auditor.audit_result(corpus, result_path, autofix=True)
     _emit_compact_json(
         {
@@ -138,8 +163,10 @@ def _cmd_oneshot(input_dir: Path, case_path: Path | None, work_dir: Path, result
             "mode": "oneshot",
             "case_id": corpus.case_id,
             "status": draft.get("status"),
-            "findings": len(draft.get("findings") or []),
+            "findings": len(draft.get("findings") or draft.get("cross_section_findings") or []),
+            "consistent_pairs": len(align.consistent_pairs),
             "result_bytes": rep.compacted_bytes,
+            "companions": rep.companion_outputs,
             "hard_errors": rep.hard_errors[:3],
             "warnings": rep.warnings[:3],
         }
@@ -149,13 +176,13 @@ def _cmd_oneshot(input_dir: Path, case_path: Path | None, work_dir: Path, result
 
 def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Manuscript argument and cross-section consistency review CLI")
-    ap.add_argument("command", nargs="?", choices=["index", "audit", "oneshot"], default=None)
-    ap.add_argument("--selftest", action="store_true", help="Run adversarial offline self-test suite")
+    ap.add_argument("command", nargs="?", choices=["index", "prepare", "audit", "verify", "oneshot"], default=None)
+    ap.add_argument("--selftest", action="store_true", help="Run 10-scenario adversarial offline self-test suite")
     ap.add_argument("--input", dest="input_dir", default=None, help="Input directory containing case.json and manuscript")
     ap.add_argument("--case", dest="case_file", default=None, help="Direct path to case.json")
     ap.add_argument("--work", dest="work_dir", default=None, help="Working directory for indexed_manuscript.md and briefs")
     ap.add_argument("--output", "--out", dest="output_path", default=None, help="Output directory or result.json path")
-    ap.add_argument("--autofix", action="store_true", help="Enable quote snapping (>=0.90) and lossless <=21.5KB compaction")
+    ap.add_argument("--autofix", action="store_true", help="Enable quote snapping (>=0.90), companion sync, and <=21.5KB compaction")
     return ap
 
 
@@ -175,9 +202,9 @@ def main(argv: list[str] | None = None) -> int:
     cmd = args.command or "oneshot"
 
     try:
-        if cmd == "index":
-            return _cmd_index(input_dir, case_path, work_dir)
-        if cmd == "audit":
+        if cmd in {"index", "prepare"}:
+            return _cmd_index(input_dir, case_path, work_dir, result_path)
+        if cmd in {"audit", "verify"}:
             return _cmd_audit(input_dir, case_path, work_dir, result_path, autofix=args.autofix)
         return _cmd_oneshot(input_dir, case_path, work_dir, result_path)
     except Exception as exc:
