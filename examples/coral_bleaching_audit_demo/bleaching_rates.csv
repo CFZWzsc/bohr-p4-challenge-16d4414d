@@ -1,0 +1,4 @@
+reef_group,n_quadrats,bleaching_pct,diff_pct,p_value
+warm_anomaly,20,34.2,19.4%,0.091
+cool_reference,20,14.8,0.0%,1.000
+lagoon_control,8,2.5,0.0%,1.000

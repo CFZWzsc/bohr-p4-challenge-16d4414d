@@ -1,25 +1,22 @@
-# 作品提交说明：学术论文逻辑论证与跨章节一致性全证据审查技能
+# ClaimTrace Peer Review — Submission Overview
 
-## 好任务
+## 好任务（Why This Problem Matters）
 
-科研同行评议的核心难点从来不只是语法润色或版面细节，而是藏匿于通顺表述之下的**主张—证据脱节**与**跨章节口径断裂**：例如摘要与结论借观察性设计下达直接因果断言，正文结果呈现非显著检验（`p >= 0.05` 或置信区间跨越零值/一值）而摘要仍宣称“统计显著提升”，初筛样本量被直接当作最终分析样本，引言明确承诺开展的分层敏感性分析在结果节悄然缺席，文内出现参考文献表缺失的悬空标号，抑或系统综述的 PRISMA 2020 筛选算术、Cochrane RoB 2 五域短板底线及 GRADE 定级逻辑发生实质违背。
+Scientific manuscripts often read fluently while hiding consequential gaps between claims and evidence: unpartitioned denominators spanning active cohorts and controls, percentages drifting between summary prose and tables, non-significant statistics described as significant, observational surveys phrased with causal verbs, or promised confounding checks missing from results. Reviews that only summarize prose or blame every issue on vague severity labels fail authors and editors alike.
 
-通用模型面对完整长文与附表时极易出现七类典型失真：以通读感想取代逐条证据核验、定位停留在章节标题难以独立复核、把作者有意设立的阴性对照/显式假设/转述他引/已披露局限误报为自相矛盾、严重度全部坍缩至“中等”、修订建议泛泛而谈甚至擅自补造新实验数字、长文被截断后仍宣称完成全文审查、以及输出体积失控或遗漏动态契约根键。将这一高频且可独立复查的审稿任务沉淀为离线确定性 Skill，能为作者自查与期刊同行评审提供直接可复用的工作台。
+## 好作品（How the Skill Works）
 
-## 好作品
+`claim-trace-peer-review` packages a deterministic, zero-network four-turn workflow under `/skills/weekly-skill`:
 
-`manuscript-argument-consistency-reviewer`（v2.0）采用 **五模块纯 Python 洁净室分层引擎**（`scripts/arg_consistency_review/` 搭配轻量路由 `scripts/run_skill.py`），严格离线运行、按需延迟加载可选解析库并全量配备标准库降级路径：
+1. **Turn 1 (`run_skill.py --input /input --work /app/work --out /app/output`)**: parses Markdown, TXT, CSV, TSV, JSON, HTML, and text-layer PDF inputs; assigns canonical sentence and table anchor IDs; reconciles cohort counts, table-to-text percentages, p-value phrasing, observational causal language, and Introduction-to-Results promises; separates controls, external citations, and explicit hypotheses into `false_positive_exclusions`; and writes complete minified `result.json` (`<= 18,500` B), `consistency-audit-report.md`, `section-numeric-snapshots.csv`, `cross-section-matrix.csv`, `typed-findings.json`, `synchronized-revisions.md`, and a compact `brief.md` (`<= 4,500` B).
+2. **Turn 2 (`read_file /app/work/brief.md`)**: lets the agent inspect facet verdicts, dual-anchor evidence, exclusions, and parse warnings rapidly.
+3. **Turn 3 (optional `/app/work/agent_overlay.json`, `<= 2,500` B)**: accepts concise additive commentary without overwriting the full structured JSON.
+4. **Turn 4 (`run_skill.py finalize --autofix`)**: non-destructively merges any overlay, checks `anchor_a != anchor_b`, snaps minor quote drift (`>= 0.90`), rejects ungrounded revision numbers, refreshes companions, and enforces the `<= 18,500` B size budget.
 
-1. **多格式零截断索引与动态契约解析器（`manuscript_indexer.py`）**：统一解析 PDF、DOCX、Markdown、TXT、LaTeX、HTML、CSV、TSV、XLSX、JSON、YAML 及内联 `case.json` 稿件，赋予稳定句级与表行坐标（如 `D1.ABS.P01.S01`、`D2.TBL.P01.S01`），自动检测扫描件与截断风险、为超 `45 KB` 长文生成无损分片（`manuscript_chunk_01.md`…），同时解析四种 `output_contract` 形态、全部元数据别名、声明 `review_facets` 与参考文献表条目。
-2. **五语境隔离与全证据对齐引擎（`claim_alignment_engine.py`）**：先行将句子分流为作者主张、转述他引、显式假设、对照/敏感性分析与作者已披露局限五类语境（显式输出 `false_positive_exclusions` 账本以杜绝误报），随后跨学科执行样本量口径对账、领域无关百分比/效应量/单位跨节比对、显著性与跨零/跨一置信区间极性反转检测、观察性设计因果越界审核、引言承诺与讨论承认缺席双锚点配对、三层引用可得性审计（区分悬空引用与仅见条目无全文的外部文献）、正面一致确认配对，以及 SAMPL、PRISMA 2020、Cochrane RoB 2 与 GRADE 不变量核验。
-3. **伴生交付物发布器（`companion_exporter.py`）**：阶段 1 确定性预写 `/app/output/section-numeric-snapshots.csv`；阶段 3 严格依据已核验 `result.json` 无损同步产出 `cross-section-matrix.csv`、`typed-findings.json` 与 `synchronized-revisions.md`，完整满足独立复核需求且绝不覆盖智能体核心文本。
-4. **九重非破坏性契约审计与无损控容引擎（`review_contract_auditor.py`）**：自动提升误嵌套契约键、校验 `case_id` / 必选键非空（同时诚实允许干净稿件输出 `findings: []`）/ 声明维度全覆盖、执行双向逐字引文校验（对 `>= 0.90` 空白标点漂移自动贴合）与锚点—引文溯源检查、阻断同锚点自配对（`anchor_a == anchor_b`）及修订编造新实验数字（豁免表号/节号/年份/常规阈值），并将 `result.json` 分级无损控容至 `<= 21,500 B`。
-5. **五轮确定性闭环与独立配套资产**：采用 `index` -> 单轮并行精读 -> 分轮 `write_file` 独立落盘报告与 `result.json`（杜绝单轮 16K 截断与 Bash heredoc） -> `audit --autofix` 即停收敛；附带三份渐进式审稿规范参考文档及原创高山冰川径流独立演练样例（`examples/alpine_glacier_runoff_review/`）。
+The package uses only the Python standard library (plus optional `pymupdf`/`pypdf` for PDFs) and includes a clean-room demo case under `examples/coral_bleaching_audit_demo/`.
 
-## 好效果
+## 好效果（Verification Summary）
 
-本作品已通过全套离线静态校验、多场景对抗自测及跨学科样例复跑验证（严格离线、不虚构任何评测分数）：
-
-- **10 场景正负对抗自检套件全通过（`scripts/run_skill.py --selftest`：`10/10 PASS`，`0` stderr，stdout `<= 2 KB`）**：完整覆盖跨章节数值/显著性反转/因果越界/引言承诺缺席/悬空引用混合稿件（同时验证阴性对照、第三方他引与显式假设零误报及伴生表同步）、诚实零缺陷干净稿件（`findings: []` 与正面一致确认）、空结构契约键拦截、同锚点自配对拦截、遗漏声明维度拦截、PRISMA 2020 双重算术失衡、Cochrane RoB 2 短板违规与禁用总分及 GRADE 定级失算、悬空引用与外部原文不可得引用分离、缺失/空输入/损坏 JSON 三态优雅降级，以及超 `28 KB` 产物无损压紧至 `<= 21,500 B` 与修订编造数值拦截。
-- **跨学科多风格手稿实测稳健收敛**：在高山冰川径流、深海热液甲烷氧化及滨海海草床蓝碳沉积三类不同结构与契约形态的合成稿件上，端到端均以退出码 `0`、零 `stderr`、完整六项可复核交付物与 `<= 21.5 KB` 契约合规 `result.json` 稳定通过，且严格保持三维严重度分级与零误报隔离。
-- **纯文本轻量可复用**：全包仅由纯 UTF-8 文本构成，零外部硬依赖与零字节码污染，可直接作为同行评审清单、结构化审查模板与独立复核脚本在多学科科研手稿上复用。
+- Built-in `--selftest` passes 5/5 scenarios: mixed defect manuscript with overlay finalization, `input.json` topology, clean manuscript with zero forced defects, missing input path, and empty directory graceful fallback.
+- Turn-1 and Turn-4 run cleanly across `/input/case.json`, `/input/input.json`, `examples/coral_bleaching_audit_demo`, and explicit `--case` invocation, keeping `result.json <= 18,500` B with zero swallowed exceptions and zero fabricated numbers.
+- Formal benchmark scoring is left strictly to the external evaluation harness; no synthetic benchmark scores are claimed here.

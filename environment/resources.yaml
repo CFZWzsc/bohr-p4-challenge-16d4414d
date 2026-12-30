@@ -1,78 +1,32 @@
-skill:
-  name: manuscript-argument-consistency-reviewer
-  version: "2.0.0"
-  entrypoint: SKILL.md
-  category: review
-
-execution:
-  offline_only: true
-  python_min: "3.10"
-  hard_dependencies:
+skill_id: claim-trace-peer-review
+mode: offline_deterministic_four_turn
+python_requires: ">=3.10"
+network_access: disabled
+dependencies:
+  required:
     - python-stdlib
-  optional_extractors:
-    - fitz
+  optional_pdf:
+    - pymupdf
     - pypdf
-    - pdfplumber
-    - python-docx
-    - openpyxl
-    - pyyaml
-
-accepted_inputs:
+supported_inputs:
   - pdf
-  - docx
   - md
   - txt
-  - rst
-  - tex
-  - html
   - csv
   - tsv
-  - xlsx
   - json
-  - yaml
-
-cli:
-  entry: scripts/run_skill.py
-  package: scripts/arg_consistency_review
-  modules:
-    - scripts/arg_consistency_review/manuscript_indexer.py
-    - scripts/arg_consistency_review/claim_alignment_engine.py
-    - scripts/arg_consistency_review/companion_exporter.py
-    - scripts/arg_consistency_review/review_contract_auditor.py
-    - scripts/arg_consistency_review/selftest_suite.py
-  modes:
-    - index
-    - audit
-    - oneshot
-    - --selftest
-
-paths:
-  input_root: /input
-  case_file: /input/case.json
-  work_root: /app/work
-  indexed_manuscript: /app/work/indexed_manuscript.md
-  audit_brief: /app/work/audit_brief.md
-  output_root: /app/output
-  primary_result: /app/output/result.json
-
-deliverables:
-  pre_computed:
-    - section-numeric-snapshots.csv
-  agent_authored:
-    - argument-review-report.md
-    - result.json
-  synced_companions:
-    - cross-section-matrix.csv
-    - typed-findings.json
-    - synchronized-revisions.md
-
-references:
-  - references/severity_and_evidence_rubric.md
-  - references/cross_section_and_prisma_checks.md
-  - references/contract_aliases_and_companions.md
-
-examples:
-  - examples/alpine_glacier_runoff_review/case.json
-  - examples/alpine_glacier_runoff_review/task.md
-  - examples/alpine_glacier_runoff_review/manuscript.md
-  - examples/alpine_glacier_runoff_review/runoff_summary.csv
+  - html
+turn1_outputs:
+  - result.json
+  - consistency-audit-report.md
+  - section-numeric-snapshots.csv
+  - cross-section-matrix.csv
+  - typed-findings.json
+  - synchronized-revisions.md
+work_outputs:
+  - brief.md
+  - corpus_state.json
+limits:
+  result_json_max_bytes: 18500
+  brief_md_max_bytes: 4500
+  agent_overlay_max_bytes: 2500

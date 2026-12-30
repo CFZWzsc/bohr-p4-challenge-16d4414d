@@ -1,0 +1,22 @@
+{
+  "case_id": "demo-coral-bleaching-audit",
+  "task_instruction": "Audit claim-evidence alignment, sample cohort counts, table-to-text numbers, causal wording, and reporting completeness across the coral bleaching survey manuscript.",
+  "review_facets": [
+    "cohort_sample_consistency",
+    "causal_strength_alignment",
+    "table_to_text_accuracy",
+    "reporting_completeness"
+  ],
+  "output_contract": {
+    "case_id": "string",
+    "status": "string",
+    "manuscript_coverage": "object",
+    "facet_verdicts": "array",
+    "cross_section_findings": "array",
+    "false_positive_exclusions": "array",
+    "synchronized_revisions": "array",
+    "evidence": "array",
+    "sources": "array",
+    "uncertainties": "array"
+  }
+}
