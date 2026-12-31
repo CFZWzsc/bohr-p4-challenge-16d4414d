@@ -1,22 +1,23 @@
-# ClaimTrace Peer Review — Submission Overview
+# Bilingual Argument & Cross-Section Review v4 (R0034 Submission)
 
-## 好任务（Why This Problem Matters）
+## 好任务（Real Problem Value）
 
-Scientific manuscripts often read fluently while hiding consequential gaps between claims and evidence: unpartitioned denominators spanning active cohorts and controls, percentages drifting between summary prose and tables, non-significant statistics described as significant, observational surveys phrased with causal verbs, or promised confounding checks missing from results. Reviews that only summarize prose or blame every issue on vague severity labels fail authors and editors alike.
+Research manuscripts written in Chinese or English frequently appear polished while masking fragile logical links: observational studies described with direct causal verbs, denominators drifting between abstracts and primary methods cohorts, headline percentages diverging from table cells, non-significant p-values phrased as significant, or promised confounding analyses missing downstream. Generic summaries and vague advice fail both editors and authors who need exact sentence anchors, honest severity calibration, and concrete rewrites.
 
-## 好作品（How the Skill Works）
+## 好作品（Architecture & Split-Turn Workflow）
 
-`claim-trace-peer-review` packages a deterministic, zero-network four-turn workflow under `/skills/weekly-skill`:
+`bilingual-arg-review-v4` delivers a clean-room, offline Paradigm-1 split-turn review package tailored for both Chinese and English scientific texts:
 
-1. **Turn 1 (`run_skill.py --input /input --work /app/work --out /app/output`)**: parses Markdown, TXT, CSV, TSV, JSON, HTML, and text-layer PDF inputs; assigns canonical sentence and table anchor IDs; reconciles cohort counts, table-to-text percentages, p-value phrasing, observational causal language, and Introduction-to-Results promises; separates controls, external citations, and explicit hypotheses into `false_positive_exclusions`; and writes complete minified `result.json` (`<= 18,500` B), `consistency-audit-report.md`, `section-numeric-snapshots.csv`, `cross-section-matrix.csv`, `typed-findings.json`, `synchronized-revisions.md`, and a compact `brief.md` (`<= 4,500` B).
-2. **Turn 2 (`read_file /app/work/brief.md`)**: lets the agent inspect facet verdicts, dual-anchor evidence, exclusions, and parse warnings rapidly.
-3. **Turn 3 (optional `/app/work/agent_overlay.json`, `<= 2,500` B)**: accepts concise additive commentary without overwriting the full structured JSON.
-4. **Turn 4 (`run_skill.py finalize --autofix`)**: non-destructively merges any overlay, checks `anchor_a != anchor_b`, snaps minor quote drift (`>= 0.90`), rejects ungrounded revision numbers, refreshes companions, and enforces the `<= 18,500` B size budget.
+- **Turn 1 (`extract`)**: parses Markdown, TXT, CSV, TSV, JSON, HTML, and text-layer PDFs with bilingual heading, table, numeric, causal-verb, negation, and hedge recognition. Emits chunked anchors (`<= 6 KB` each) and `/app/work/rev_v4_brief.json` with honest `status: "partial"` plus pre-computed `section-numeric-snapshots.csv`.
+- **Turn 2 (`read_file`)**: inspects the compact brief and chunked source units directly without flooding context.
+- **Turn 3A (`write_file`)**: authors `/app/work/rev_v4_synthesis.json` (`<= 10.5 KB`) capturing causal-vs-correlation swaps, table-text mismatches, scope overclaims, reporting omissions, exclusions, and severity calibration.
+- **Turn 3B (`write_file`)**: authors `/app/work/rev_v4_report.md` (`<= 10.5 KB`) — a deep Chinese peer-review report featuring a sentence-level actionable rewrite table (`原句 / 位置 / 问题类型 / 修改建议`).
+- **Turn 4 (`finalize`)**: non-destructively merges deterministic extraction with agent synthesis, verifies Chinese and English quotes verbatim without silently dropping any quote, checks revision numbers against source data, upgrades status cleanly to `"answered"` with zero `"partial"` residue, enforces `result.json` within `100..20,500 B`, publishes companion deliverables, and outputs `{"ok": true, "signal": "DONE_STOP_NOW"}`.
 
-The package uses only the Python standard library (plus optional `pymupdf`/`pypdf` for PDFs) and includes a clean-room demo case under `examples/coral_bleaching_audit_demo/`.
+All CLI entrypoints wrap execution in top-level `try/except` recovery so unexpected runtime errors degrade honestly with exit code `0`.
 
-## 好效果（Verification Summary）
+## 好效果（Verification Readiness）
 
-- Built-in `--selftest` passes 5/5 scenarios: mixed defect manuscript with overlay finalization, `input.json` topology, clean manuscript with zero forced defects, missing input path, and empty directory graceful fallback.
-- Turn-1 and Turn-4 run cleanly across `/input/case.json`, `/input/input.json`, `examples/coral_bleaching_audit_demo`, and explicit `--case` invocation, keeping `result.json <= 18,500` B with zero swallowed exceptions and zero fabricated numbers.
-- Formal benchmark scoring is left strictly to the external evaluation harness; no synthetic benchmark scores are claimed here.
+- Built-in `--selftest` verifies 5 scenarios offline: Chinese 4-turn pipeline (with causal swap, cohort mismatch, table conflict, omission, exclusions, and rewrite table), English 4-turn pipeline, clean manuscript with zero forced defects, missing input directory, and empty directory.
+- Zero external network dependencies (Python standard library only, optional `pymupdf`/`pypdf` for PDFs).
+- External benchmark scoring is reserved strictly for the Harbor evaluator; no synthetic scores are claimed.

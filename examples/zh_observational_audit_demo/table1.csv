@@ -1,0 +1,4 @@
+group,n_cases,remission_pct,p_value
+intervention,25,26.0,0.082
+reference,25,12.0,1.000
+control,10,4.0,1.000

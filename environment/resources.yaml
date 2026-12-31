@@ -1,5 +1,5 @@
-skill_id: claim-trace-peer-review
-mode: offline_deterministic_four_turn
+skill_id: bilingual-arg-review-v4
+mode: split_turn_bilingual_v4
 python_requires: ">=3.10"
 network_access: disabled
 dependencies:
@@ -16,17 +16,30 @@ supported_inputs:
   - tsv
   - json
   - html
-turn1_outputs:
+work_artifacts:
+  - rev_v4_manifest.json
+  - rev_v4_brief.json
+  - rev_v4_chunk_01.json
+  - rev_v4_state.json
+  - rev_v4_verdicts.json
+  - rev_v4_findings_1.json
+  - rev_v4_findings_2.json
+  - rev_v4_rewrites.json
+  - rev_v4_report.md
+output_deliverables:
   - result.json
   - consistency-audit-report.md
   - section-numeric-snapshots.csv
   - cross-section-matrix.csv
   - typed-findings.json
   - synchronized-revisions.md
-work_outputs:
-  - brief.md
-  - corpus_state.json
 limits:
-  result_json_max_bytes: 18500
-  brief_md_max_bytes: 4500
-  agent_overlay_max_bytes: 2500
+  chunk_max_bytes: 5800
+  brief_max_bytes: 5800
+  verdicts_target_bytes: 3500
+  findings_1_target_bytes: 3500
+  findings_2_target_bytes: 3500
+  rewrites_target_bytes: 3500
+  report_target_bytes: 6500
+  result_json_min_bytes: 100
+  result_json_max_bytes: 19000

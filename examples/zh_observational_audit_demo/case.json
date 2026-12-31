@@ -1,0 +1,22 @@
+{
+  "case_id": "demo-zh-observational-audit",
+  "task_instruction": "对中文观察性临床稿件执行论点主张抽取、样本量口径核对、表文数值一致性校验、因果措辞校准及句级改写建议生成。",
+  "review_facets": [
+    "cohort_sample_consistency",
+    "causal_strength_alignment",
+    "table_to_text_accuracy",
+    "reporting_completeness"
+  ],
+  "output_contract": {
+    "case_id": "string",
+    "status": "string",
+    "manuscript_coverage": "object",
+    "facet_verdicts": "array",
+    "cross_section_findings": "array",
+    "false_positive_exclusions": "array",
+    "synchronized_revisions": "array",
+    "evidence": "array",
+    "sources": "array",
+    "uncertainties": "array"
+  }
+}
